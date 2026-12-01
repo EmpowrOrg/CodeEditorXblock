@@ -1,5 +1,5 @@
 /**
- * AssessmentPlayer — the student-facing, interactive view of a Coppin assessment.
+ * AssessmentPlayer: the student-facing, interactive view of a Coppin assessment.
  *
  * CANONICAL SOURCE. This file is intentionally dependency-free (React only): no MUI, no Paragon,
  * no CSS framework. All styling is injected once into <head> scoped under `.coppin-asmt-*`, so the
@@ -13,7 +13,7 @@
  *
  * If you change this file, copy it to the XBlock vendored path (they must stay byte-identical).
  */
-import {useEffect, useMemo, useRef, useState} from "react";
+import {type ReactNode, useEffect, useMemo, useRef, useState} from "react";
 
 export type AssessmentQuestionType =
     | "MultipleChoice"
@@ -65,6 +65,12 @@ export interface AssessmentPlayerProps {
     disabled?: boolean;
     /** Hide the built-in title row (the host already shows one). */
     hideTitle?: boolean;
+    /**
+     * How a question's prompt is drawn; without it, [formatPrompt] (its inline marks formatted: italics, bold, code).
+     * [promptLabel] is the same prompt as plain words, for a screen reader's name of its answers ([promptText] without it).
+     */
+    renderPrompt?: (prompt: string) => ReactNode;
+    promptLabel?: (prompt: string) => string;
 }
 
 const STYLE_ID = "coppin-asmt-styles";
@@ -104,6 +110,41 @@ function useInjectedStyles(): void {
     }, []);
 }
 
+/**
+ * A prompt's inline marks as a student reads them (P2 B-65): **bold**, *italic*, `code`; never as HTML, so nothing in a
+ * prompt can become markup. A mark that never closes is text. No lookbehind in the pattern: older browsers in an LMS
+ * would refuse the whole file. React only, so the player stays dependency-free; a host may pass its own [renderPrompt].
+ */
+const MARKS = /(`[^`\n]+`)|(\*\*(?=\S)[^*\n]*?\S\*\*)|(\*(?=[^*\s])[^*\n]*?[^*\s]\*|\*[^*\s]\*)/;
+export function formatPrompt(text: string): ReactNode[] {
+    // A star between two digits is a product (2*3*4), never emphasis: held aside while the marks are read.
+    return formatMarks(text.replace(/(\d)\*(?=\d)/g, `$1${TIMES}`));
+}
+
+/** Stands for a star between two digits while [formatPrompt] reads the marks: a character no prompt types. */
+const TIMES = "\u0001";
+const unhold = (s: string) => s.split(TIMES).join("*");
+
+function formatMarks(text: string): ReactNode[] {
+    const out: ReactNode[] = [];
+    let rest = text;
+    let key = 0;
+    for (let m = MARKS.exec(rest); m; m = MARKS.exec(rest)) {
+        if (m.index > 0) out.push(unhold(rest.slice(0, m.index)));
+        const t = m[0];
+        if (m[1]) out.push(<code key={key++}>{unhold(t.slice(1, -1))}</code>);
+        else if (m[2]) out.push(<strong key={key++}>{formatMarks(t.slice(2, -2))}</strong>);
+        else out.push(<em key={key++}>{formatMarks(t.slice(1, -1))}</em>);
+        rest = rest.slice(m.index + t.length);
+    }
+    if (rest) out.push(unhold(rest));
+    return out;
+}
+
+/** The same prompt as plain words (a screen reader's name for its answers). */
+export const promptText = (text: string): string =>
+    unhold(text.replace(/(\d)\*(?=\d)/g, `$1${TIMES}`).replace(/`([^`\n]+)`/g, "$1").replace(/\*\*(\S[^*\n]*?\S|\S)\*\*/g, "$1").replace(/\*(\S[^*\n]*?\S|\S)\*/g, "$1"));
+
 let instanceCounter = 0;
 
 const sortedOptions = (p: AssessmentPlayerProblem): AssessmentPlayerOption[] => {
@@ -123,7 +164,7 @@ const trueFalseOptions = (p: AssessmentPlayerProblem): AssessmentPlayerOption[] 
 };
 
 export function AssessmentPlayer(props: AssessmentPlayerProps) {
-    const {assessment, value, defaultValue, onChange, disabled = false, hideTitle = false} = props;
+    const {assessment, value, defaultValue, onChange, disabled = false, hideTitle = false, renderPrompt, promptLabel} = props;
     useInjectedStyles();
 
     const name = useMemo(() => `coppin-asmt-${++instanceCounter}`, []);
@@ -171,8 +212,9 @@ export function AssessmentPlayer(props: AssessmentPlayerProps) {
                     <div className="coppin-asmt-q" key={p.id}>
                         <div className="coppin-asmt-qhead">
                             <span className="coppin-asmt-qnum">Q{i + 1}</span>
-                            <span className="coppin-asmt-prompt">{p.prompt}</span>
-                            {typeof p.points === "number" && (
+                            <span className="coppin-asmt-prompt">{renderPrompt ? renderPrompt(p.prompt) : formatPrompt(p.prompt)}</span>
+                            {/* A question without points says none ("0 pts" told the student nothing: P2 B-65). */}
+                            {typeof p.points === "number" && p.points > 0 && (
                                 <span className="coppin-asmt-pts">{p.points} pt{p.points === 1 ? "" : "s"}</span>
                             )}
                         </div>
@@ -180,7 +222,7 @@ export function AssessmentPlayer(props: AssessmentPlayerProps) {
                         {p.imageUrl && <img className="coppin-asmt-img" src={p.imageUrl} alt=""/>}
 
                         {(p.type === "MultipleChoice" || p.type === "TrueFalse") && (
-                            <div role="radiogroup" aria-label={p.prompt}>
+                            <div role="radiogroup" aria-label={promptLabel ? promptLabel(p.prompt) : promptText(p.prompt)}>
                                 {(p.type === "TrueFalse" ? trueFalseOptions(p) : sortedOptions(p)).map((o) => {
                                     const checked = single === o.id;
                                     return (
@@ -201,7 +243,7 @@ export function AssessmentPlayer(props: AssessmentPlayerProps) {
                         )}
 
                         {p.type === "Checkbox" && (
-                            <div role="group" aria-label={p.prompt}>
+                            <div role="group" aria-label={promptLabel ? promptLabel(p.prompt) : promptText(p.prompt)}>
                                 {sortedOptions(p).map((o) => {
                                     const checked = multi.includes(o.id);
                                     return (
