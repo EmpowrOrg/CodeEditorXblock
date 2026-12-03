@@ -30,7 +30,7 @@ class SwiftPluginXBlock(
     )
 
     api_key = String(
-        default="MjFmOGY3NTgtNGZiOC00NjJjLWFjMmMtODA2ZmViMDlmOWY0.WEpZUGhRa0JtT3ZzZ2c3bk15UGxvTkpyQmdTb1RhMGI=",
+        default="",
         scope=Scope.settings,
         help="Access Key to send to API",
     )
